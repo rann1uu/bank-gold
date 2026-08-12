@@ -29,7 +29,7 @@
 ```bash
 git clone https://github.com/rann1uu/zheshang-gold.git
 cd zheshang-gold
-./build.sh
+bash build.sh
 ```
 
 构建完成后，应用和压缩包会出现在 `dist` 目录。再次构建前，请先移走已有的 `dist` 目录。
