@@ -32,8 +32,8 @@
 准备一台安装了 Xcode Command Line Tools 的 Mac，然后执行：
 
 ```bash
-git clone https://github.com/rann1uu/zheshang-gold.git
-cd zheshang-gold
+git clone https://github.com/rann1uu/bank-gold.git
+cd bank-gold
 bash build.sh
 ```
 

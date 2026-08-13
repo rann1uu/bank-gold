@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${1:-$ROOT_DIR/dist}"
-BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zheshang-gold-build.XXXXXX")"
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bank-gold-build.XXXXXX")"
 APP_NAME="银行金价"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
@@ -27,7 +27,7 @@ swiftc \
   -framework ServiceManagement \
   -framework UserNotifications \
   "$ROOT_DIR/GoldMonitor.swift" \
-  -o "$BUILD_DIR/ZheshangGold-arm64"
+  -o "$BUILD_DIR/BankGold-arm64"
 
 swiftc \
   -parse-as-library \
@@ -37,12 +37,12 @@ swiftc \
   -framework ServiceManagement \
   -framework UserNotifications \
   "$ROOT_DIR/GoldMonitor.swift" \
-  -o "$BUILD_DIR/ZheshangGold-x86_64"
+  -o "$BUILD_DIR/BankGold-x86_64"
 
 lipo -create \
-  "$BUILD_DIR/ZheshangGold-arm64" \
-  "$BUILD_DIR/ZheshangGold-x86_64" \
-  -output "$MACOS_DIR/ZheshangGold"
+  "$BUILD_DIR/BankGold-arm64" \
+  "$BUILD_DIR/BankGold-x86_64" \
+  -output "$MACOS_DIR/BankGold"
 
 swiftc \
   -O \
@@ -73,11 +73,11 @@ make_icon 1024 icon_512x512@2x.png
 
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 cp "$ROOT_DIR/Info.plist" "$CONTENTS_DIR/Info.plist"
-chmod +x "$MACOS_DIR/ZheshangGold"
+chmod +x "$MACOS_DIR/BankGold"
 
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
-"$MACOS_DIR/ZheshangGold" --self-test
+"$MACOS_DIR/BankGold" --self-test
 
 PACKAGE_DIR="$BUILD_DIR/package"
 mkdir -p "$PACKAGE_DIR"
