@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${1:-$ROOT_DIR/dist}"
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zheshang-gold-build.XXXXXX")"
-APP_NAME="浙商金价"
+APP_NAME="银行金价"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -86,9 +86,9 @@ cp "$ROOT_DIR/使用说明.md" "$PACKAGE_DIR/"
 
 (
   cd "$PACKAGE_DIR"
-  COPYFILE_DISABLE=1 /usr/bin/zip -qry "$DIST_DIR/浙商金价-macOS.zip" .
+  COPYFILE_DISABLE=1 /usr/bin/zip -qry "$DIST_DIR/BankGold-macOS.zip" .
 )
 
 echo "构建完成："
 echo "$APP_DIR"
-echo "$DIST_DIR/浙商金价-macOS.zip"
+echo "$DIST_DIR/BankGold-macOS.zip"
