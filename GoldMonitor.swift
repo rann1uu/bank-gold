@@ -12,14 +12,20 @@ private struct GoldProduct {
     let id: ID
     let name: String
     let statusName: String
+    let marketClosureNote: String
     let productSKU: String
     let productPage: URL
+
+    var menuTitle: String {
+        "\(name)（\(marketClosureNote)）"
+    }
 
     static let all: [GoldProduct] = [
         GoldProduct(
             id: .zheshang,
             name: "浙商银行财富金",
             statusName: "浙",
+            marketClosureNote: "常规休市：周六 02:30 至周一 09:00",
             productSKU: "1961543816",
             productPage: URL(string: "https://m.jdjygold.com/finance-gold/gold-standard/home/?productSku=1961543816")!
         ),
@@ -27,6 +33,7 @@ private struct GoldProduct {
             id: .icbc,
             name: "工银积存金",
             statusName: "工",
+            marketClosureNote: "常规休市：22:30 至次日 09:10，周末连续休市",
             productSKU: "2005453243",
             productPage: URL(string: "https://m.jdjygold.com/fg/icbc/home/")!
         )
@@ -50,6 +57,7 @@ private struct Quote: Equatable {
     let changeAmount: Double
     let changeRate: Double
     let sourceTime: Date
+    let isMarketClosed: Bool
 
     var isStale: Bool {
         Date().timeIntervalSince(sourceTime) > AppConfig.staleAfter
@@ -75,6 +83,7 @@ private struct QuoteEnvelope: Decodable {
         let upAndDownRate: String
         let time: String
         let productSku: String
+        let demode: Bool?
     }
 }
 
@@ -186,7 +195,8 @@ private final class QuoteService {
                 yesterdayPrice: yesterday,
                 changeAmount: amount,
                 changeRate: rate,
-                sourceTime: Date(timeIntervalSince1970: milliseconds / 1_000)
+                sourceTime: Date(timeIntervalSince1970: milliseconds / 1_000),
+                isMarketClosed: item.demode ?? false
             ))
         } catch {
             return .failure(error)
@@ -274,7 +284,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(bankTitleItem)
 
         for product in GoldProduct.all {
-            let item = NSMenuItem(title: product.name, action: #selector(selectBank(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: product.menuTitle, action: #selector(selectBank(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = product.id.rawValue
             bankItems[product.id] = item
@@ -438,7 +448,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             quote.changeRate
         )
         timeItem.title = "银行时间  \(Self.timeFormatter.string(from: quote.sourceTime))"
-        stateItem.title = quote.isStale ? "行情暂未更新，显示最近价格" : "行情正常"
+        if quote.isMarketClosed {
+            stateItem.title = "休市中，显示最近价格"
+        } else {
+            stateItem.title = quote.isStale ? "行情暂未更新，显示最近价格" : "行情正常"
+        }
     }
 
     private func renderFailure(product: GoldProduct, error: Error) {
@@ -454,15 +468,46 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func renderStatusBar() {
         let product = selectedProduct
         guard let quote = lastQuotes[product.id] else {
-            statusItem.button?.title = "\(product.statusName) --.--"
+            setStatusBarTitle("\(product.statusName) --.--", marketClosed: false)
             statusItem.button?.toolTip = product.name
             return
         }
 
-        let hasWarning = quote.isStale || failureCounts[product.id, default: 0] > 0
+        let hasWarning = !quote.isMarketClosed &&
+            (quote.isStale || failureCounts[product.id, default: 0] > 0)
         let warning = hasWarning ? " ⚠︎" : ""
-        statusItem.button?.title = String(format: "%@ %.2f%@", product.statusName, quote.buyPrice, warning)
-        statusItem.button?.toolTip = String(format: "%@ %.2f 元/克", product.name, quote.buyPrice)
+        let title = String(format: "%@ %.2f%@", product.statusName, quote.buyPrice, warning)
+        setStatusBarTitle(title, marketClosed: quote.isMarketClosed)
+
+        let marketState = quote.isMarketClosed ? " · 休市中" : ""
+        statusItem.button?.toolTip = String(
+            format: "%@ %.2f 元/克%@",
+            product.name,
+            quote.buyPrice,
+            marketState
+        )
+    }
+
+    private func setStatusBarTitle(_ text: String, marketClosed: Bool) {
+        guard let button = statusItem.button else { return }
+
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        let title = NSMutableAttributedString(string: text, attributes: [.font: font])
+        if marketClosed,
+           let symbol = NSImage(
+               systemSymbolName: "pause.circle.fill",
+               accessibilityDescription: "休市中"
+           )?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)) {
+            symbol.isTemplate = true
+            let attachment = NSTextAttachment()
+            attachment.image = symbol
+            attachment.bounds = NSRect(x: 0, y: -1, width: 12, height: 12)
+            title.append(NSAttributedString(string: " "))
+            title.append(NSAttributedString(attachment: attachment))
+        }
+
+        button.attributedTitle = title
+        button.setAccessibilityLabel(marketClosed ? "\(text)，休市中" : text)
     }
 
     private func threshold(for product: GoldProduct, kind: String) -> Double? {
@@ -683,7 +728,7 @@ private final class ProbeResultBox: @unchecked Sendable {
 private enum CommandLineMode {
     static func runSelfTest() -> Int32 {
         let fixture = """
-        {"resultData":{"code":"00000000","data":{"buyPrice":"812.34","sellPrice":"811.20","upAndDownRate":"+1.25%","productSku":"2005453243","price":"812.34","yesterdayPrice":"802.31","upAndDownAmt":"+10.03","time":"1785912716000"},"message":"成功"},"success":true}
+        {"resultData":{"code":"00000000","data":{"buyPrice":"812.34","sellPrice":"811.20","upAndDownRate":"+1.25%","productSku":"2005453243","price":"812.34","yesterdayPrice":"802.31","upAndDownAmt":"+10.03","time":"1785912716000","demode":false},"message":"成功"},"success":true}
         """
         guard case .success(let quote) = QuoteService.decode(
             data: Data(fixture.utf8),
@@ -696,8 +741,17 @@ private enum CommandLineMode {
               quote.sellPrice == 811.20,
               quote.yesterdayPrice == 802.31,
               quote.changeAmount == 10.03,
-              quote.changeRate == 1.25 else {
+              quote.changeRate == 1.25,
+              !quote.isMarketClosed else {
             fputs("self-test: values failed\n", stderr)
+            return 1
+        }
+        let closedFixture = fixture.replacingOccurrences(of: "\"demode\":false", with: "\"demode\":true")
+        guard case .success(let closedQuote) = QuoteService.decode(
+            data: Data(closedFixture.utf8),
+            expectedSKU: "2005453243"
+        ), closedQuote.isMarketClosed else {
+            fputs("self-test: market state failed\n", stderr)
             return 1
         }
         let staleQuote = Quote(
@@ -706,7 +760,8 @@ private enum CommandLineMode {
             yesterdayPrice: quote.yesterdayPrice,
             changeAmount: quote.changeAmount,
             changeRate: quote.changeRate,
-            sourceTime: Date(timeIntervalSinceNow: -(AppConfig.staleAfter + 1))
+            sourceTime: Date(timeIntervalSinceNow: -(AppConfig.staleAfter + 1)),
+            isMarketClosed: false
         )
         guard staleQuote.isStale else {
             fputs("self-test: stale detection failed\n", stderr)
@@ -742,6 +797,7 @@ private enum CommandLineMode {
                     "changeAmount": quote.changeAmount,
                     "changeRate": quote.changeRate,
                     "sourceTime": ISO8601DateFormatter().string(from: quote.sourceTime),
+                    "marketClosed": quote.isMarketClosed,
                     "stale": quote.isStale
                 ])
             case .failure(let error):
