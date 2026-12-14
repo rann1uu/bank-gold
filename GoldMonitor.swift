@@ -537,6 +537,11 @@ private final class PriceTrendCanvasView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
+
     func update(state: PriceTrendState) {
         self.state = state
         hoveredIndex = nil
@@ -765,6 +770,12 @@ private final class PriceTrendCanvasView: NSView {
 
 @MainActor
 private final class PriceTrendMenuView: NSView {
+    static let minimumWidth: CGFloat = 320
+    static let preferredHeight: CGFloat = 186
+
+    private static let leadingInset: CGFloat = 30
+    private static let trailingInset: CGFloat = 16
+
     var onSelectPeriod: ((PriceTrendPeriod) -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "历史价格走势")
@@ -783,12 +794,34 @@ private final class PriceTrendMenuView: NSView {
         let titles = PriceTrendPeriod.allCases.map(\.title)
         periodControl = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
         super.init(frame: frameRect)
+        autoresizingMask = [.width]
         setupSubviews()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutContent()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutContent()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let superviewWidth = superview?.bounds.width,
+           superviewWidth >= Self.minimumWidth,
+           abs(frame.width - superviewWidth) > 0.5 {
+            setFrameSize(NSSize(width: superviewWidth, height: Self.preferredHeight))
+        } else {
+            layoutContent()
+        }
     }
 
     func setSelectedPeriod(_ period: PriceTrendPeriod) {
@@ -805,18 +838,13 @@ private final class PriceTrendMenuView: NSView {
     }
 
     private func setupSubviews() {
-        let paddingX: CGFloat = 14
-        let contentWidth = bounds.width - paddingX * 2
-
-        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .labelColor
-        titleLabel.frame = NSRect(x: paddingX, y: 6, width: 96, height: 18)
         addSubview(titleLabel)
 
-        summaryLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        summaryLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         summaryLabel.alignment = .right
         summaryLabel.lineBreakMode = .byTruncatingHead
-        summaryLabel.frame = NSRect(x: paddingX + 98, y: 6, width: contentWidth - 98, height: 18)
         addSubview(summaryLabel)
 
         periodControl.controlSize = .small
@@ -824,30 +852,58 @@ private final class PriceTrendMenuView: NSView {
         periodControl.segmentDistribution = .fillEqually
         periodControl.target = self
         periodControl.action = #selector(periodChanged)
-        periodControl.frame = NSRect(x: paddingX, y: 30, width: contentWidth, height: 22)
         addSubview(periodControl)
 
-        canvasView.frame = NSRect(x: paddingX, y: 60, width: contentWidth, height: 98)
         canvasView.onHoverPoint = { [weak self] point in
             self?.renderSummary(hoveredPoint: point)
         }
         addSubview(canvasView)
 
-        let footerY: CGFloat = 163
-        let footerFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        let footerFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
         [startLabel, rangeLabel, endLabel].forEach {
             $0.font = footerFont
             $0.textColor = .secondaryLabelColor
             addSubview($0)
         }
         startLabel.alignment = .left
-        startLabel.frame = NSRect(x: paddingX, y: footerY, width: 72, height: 15)
-
         rangeLabel.alignment = .center
-        rangeLabel.frame = NSRect(x: paddingX + 72, y: footerY, width: contentWidth - 144, height: 15)
-
         endLabel.alignment = .right
-        endLabel.frame = NSRect(x: paddingX + contentWidth - 72, y: footerY, width: 72, height: 15)
+
+        layoutContent()
+    }
+
+    private func layoutContent() {
+        let leading = Self.leadingInset
+        let trailing = Self.trailingInset
+        let contentWidth = max(180, bounds.width - leading - trailing)
+
+        let titleWidth: CGFloat = 104
+        titleLabel.frame = NSRect(x: leading, y: 7, width: titleWidth, height: 18)
+        summaryLabel.frame = NSRect(
+            x: leading + titleWidth + 6,
+            y: 7,
+            width: max(80, contentWidth - titleWidth - 6),
+            height: 18
+        )
+
+        periodControl.frame = NSRect(x: leading, y: 31, width: contentWidth, height: 22)
+        canvasView.frame = NSRect(x: leading, y: 61, width: contentWidth, height: 98)
+
+        let footerY: CGFloat = 164
+        let sideWidth: CGFloat = 76
+        startLabel.frame = NSRect(x: leading, y: footerY, width: sideWidth, height: 15)
+        rangeLabel.frame = NSRect(
+            x: leading + sideWidth,
+            y: footerY,
+            width: max(80, contentWidth - sideWidth * 2),
+            height: 15
+        )
+        endLabel.frame = NSRect(
+            x: leading + contentWidth - sideWidth,
+            y: footerY,
+            width: sideWidth,
+            height: 15
+        )
     }
 
     @objc private func periodChanged() {
@@ -907,7 +963,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private let changeItem = NSMenuItem(title: "当日涨跌  --", action: nil, keyEquivalent: "")
     private let timeItem = NSMenuItem(title: "银行时间  --:--:--", action: nil, keyEquivalent: "")
     private let stateItem = NSMenuItem(title: "正在获取行情…", action: nil, keyEquivalent: "")
-    private let trendView = PriceTrendMenuView(frame: NSRect(x: 0, y: 0, width: 324, height: 184))
+    private let trendView = PriceTrendMenuView(
+        frame: NSRect(
+            x: 0,
+            y: 0,
+            width: PriceTrendMenuView.minimumWidth,
+            height: PriceTrendMenuView.preferredHeight
+        )
+    )
     private let trendMenuItem = NSMenuItem()
     private let hidePriceItem = NSMenuItem(title: "隐藏状态栏金价", action: #selector(toggleHideStatusBarPrice), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "登录时启动", action: #selector(toggleLoginItem), keyEquivalent: "")
@@ -1037,12 +1100,22 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let quitItem = NSMenuItem(title: "退出银行金价", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+
+        syncTrendViewWidth()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         showSelectedProduct()
         updateLoginItemState()
+        syncTrendViewWidth()
         refreshTrend(force: false)
+    }
+
+    private func syncTrendViewWidth() {
+        trendView.setFrameSize(NSSize(width: PriceTrendMenuView.minimumWidth, height: PriceTrendMenuView.preferredHeight))
+        menu.update()
+        let targetWidth = max(PriceTrendMenuView.minimumWidth, menu.size.width)
+        trendView.setFrameSize(NSSize(width: targetWidth, height: PriceTrendMenuView.preferredHeight))
     }
 
     @objc private func selectBank(_ sender: NSMenuItem) {
