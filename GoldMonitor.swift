@@ -64,6 +64,44 @@ private struct Quote: Equatable {
     }
 }
 
+private struct StatusBarDisplay: Equatable {
+    let text: String
+    let marketClosed: Bool
+    let toolTip: String
+
+    static func make(
+        product: GoldProduct,
+        quote: Quote?,
+        failureCount: Int,
+        hidePrice: Bool
+    ) -> StatusBarDisplay {
+        guard let quote else {
+            let text = hidePrice ? product.statusName : "\(product.statusName) --.--"
+            return StatusBarDisplay(text: text, marketClosed: false, toolTip: product.name)
+        }
+
+        let marketState = quote.isMarketClosed ? " · 休市中" : ""
+        if hidePrice {
+            return StatusBarDisplay(
+                text: product.statusName,
+                marketClosed: false,
+                toolTip: "\(product.name)\(marketState)"
+            )
+        }
+
+        let hasWarning = !quote.isMarketClosed && (quote.isStale || failureCount > 0)
+        let warning = hasWarning ? " ⚠︎" : ""
+        let title = String(format: "%@ %.2f%@", product.statusName, quote.buyPrice, warning)
+        let toolTip = String(
+            format: "%@ %.2f 元/克%@",
+            product.name,
+            quote.buyPrice,
+            marketState
+        )
+        return StatusBarDisplay(text: title, marketClosed: quote.isMarketClosed, toolTip: toolTip)
+    }
+}
+
 private struct QuoteEnvelope: Decodable {
     let success: Bool
     let resultData: ResultData
@@ -216,6 +254,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private let stateItem = NSMenuItem(title: "正在获取行情…", action: nil, keyEquivalent: "")
     private let lowerAlertItem = NSMenuItem(title: "跌到提醒  未设置", action: #selector(setLowerAlert), keyEquivalent: "")
     private let upperAlertItem = NSMenuItem(title: "涨到提醒  未设置", action: #selector(setUpperAlert), keyEquivalent: "")
+    private let hidePriceItem = NSMenuItem(title: "隐藏状态栏金价", action: #selector(toggleHideStatusBarPrice), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "登录时启动", action: #selector(toggleLoginItem), keyEquivalent: "")
 
     private var bankItems: [GoldProduct.ID: NSMenuItem] = [:]
@@ -229,6 +268,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var upperTriggered: Set<GoldProduct.ID> = []
 
     private var selectedProductID: GoldProduct.ID = .zheshang
+    private var isStatusBarPriceHidden = false
+
+    private static let hideStatusBarPriceKey = "hideStatusBarPrice"
 
     private var selectedProduct: GoldProduct {
         GoldProduct.product(for: selectedProductID) ?? GoldProduct.all[0]
@@ -237,6 +279,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         selectedProductID = initialProductID()
+        isStatusBarPriceHidden = initialHideStatusBarPrice()
         configureStatusItem()
         configureMenu()
         showSelectedProduct()
@@ -312,6 +355,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(refreshItem)
         menu.addItem(.separator())
 
+        hidePriceItem.target = self
+        menu.addItem(hidePriceItem)
+
         loginItem.target = self
         menu.addItem(loginItem)
 
@@ -368,6 +414,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         return id
     }
 
+    private func initialHideStatusBarPrice() -> Bool {
+        if CommandLine.arguments.contains("--ui-test-hide-price") {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: Self.hideStatusBarPriceKey)
+    }
+
+    @objc private func toggleHideStatusBarPrice() {
+        isStatusBarPriceHidden.toggle()
+        UserDefaults.standard.set(isStatusBarPriceHidden, forKey: Self.hideStatusBarPriceKey)
+        updateHidePriceItemState()
+        renderStatusBar()
+    }
+
+    private func updateHidePriceItemState() {
+        hidePriceItem.state = isStatusBarPriceHidden ? .on : .off
+    }
+
     @objc private func openMenuForUITest() {
         guard let button = statusItem.button else { return }
         menu.popUp(
@@ -383,6 +447,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             item.state = id == product.id ? .on : .off
         }
         updateAlertMenuTitles(for: product)
+        updateHidePriceItemState()
 
         if let quote = lastQuotes[product.id] {
             render(product: product, quote: quote)
@@ -467,25 +532,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private func renderStatusBar() {
         let product = selectedProduct
-        guard let quote = lastQuotes[product.id] else {
-            setStatusBarTitle("\(product.statusName) --.--", marketClosed: false)
-            statusItem.button?.toolTip = product.name
-            return
-        }
-
-        let hasWarning = !quote.isMarketClosed &&
-            (quote.isStale || failureCounts[product.id, default: 0] > 0)
-        let warning = hasWarning ? " ⚠︎" : ""
-        let title = String(format: "%@ %.2f%@", product.statusName, quote.buyPrice, warning)
-        setStatusBarTitle(title, marketClosed: quote.isMarketClosed)
-
-        let marketState = quote.isMarketClosed ? " · 休市中" : ""
-        statusItem.button?.toolTip = String(
-            format: "%@ %.2f 元/克%@",
-            product.name,
-            quote.buyPrice,
-            marketState
+        let display = StatusBarDisplay.make(
+            product: product,
+            quote: lastQuotes[product.id],
+            failureCount: failureCounts[product.id, default: 0],
+            hidePrice: isStatusBarPriceHidden
         )
+        setStatusBarTitle(display.text, marketClosed: display.marketClosed)
+        statusItem.button?.toolTip = display.toolTip
     }
 
     private func setStatusBarTitle(_ text: String, marketClosed: Bool) {
@@ -777,6 +831,36 @@ private enum CommandLineMode {
         }
         guard AppConfig.refreshInterval == 5, GoldProduct.all.count == 2 else {
             fputs("self-test: product configuration failed\n", stderr)
+            return 1
+        }
+        let zheshang = GoldProduct.all[0]
+        let icbc = GoldProduct.all[1]
+        let freshQuote = Quote(
+            buyPrice: quote.buyPrice,
+            sellPrice: quote.sellPrice,
+            yesterdayPrice: quote.yesterdayPrice,
+            changeAmount: quote.changeAmount,
+            changeRate: quote.changeRate,
+            sourceTime: Date(),
+            isMarketClosed: false
+        )
+        guard StatusBarDisplay.make(product: zheshang, quote: nil, failureCount: 0, hidePrice: false) ==
+                StatusBarDisplay(text: "浙 --.--", marketClosed: false, toolTip: zheshang.name),
+              StatusBarDisplay.make(product: zheshang, quote: nil, failureCount: 0, hidePrice: true) ==
+                StatusBarDisplay(text: "浙", marketClosed: false, toolTip: zheshang.name),
+              StatusBarDisplay.make(product: icbc, quote: freshQuote, failureCount: 0, hidePrice: false) ==
+                StatusBarDisplay(text: "工 812.34", marketClosed: false, toolTip: "工银积存金 812.34 元/克"),
+              StatusBarDisplay.make(product: icbc, quote: staleQuote, failureCount: 0, hidePrice: false) ==
+                StatusBarDisplay(text: "工 812.34 ⚠︎", marketClosed: false, toolTip: "工银积存金 812.34 元/克"),
+              StatusBarDisplay.make(product: icbc, quote: closedQuote, failureCount: 0, hidePrice: false) ==
+                StatusBarDisplay(text: "工 812.34", marketClosed: true, toolTip: "工银积存金 812.34 元/克 · 休市中"),
+              StatusBarDisplay.make(product: icbc, quote: freshQuote, failureCount: 0, hidePrice: true) ==
+                StatusBarDisplay(text: "工", marketClosed: false, toolTip: "工银积存金"),
+              StatusBarDisplay.make(product: icbc, quote: staleQuote, failureCount: 1, hidePrice: true) ==
+                StatusBarDisplay(text: "工", marketClosed: false, toolTip: "工银积存金"),
+              StatusBarDisplay.make(product: icbc, quote: closedQuote, failureCount: 0, hidePrice: true) ==
+                StatusBarDisplay(text: "工", marketClosed: false, toolTip: "工银积存金 · 休市中") else {
+            fputs("self-test: status bar display failed\n", stderr)
             return 1
         }
         print("self-test: passed")
