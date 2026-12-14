@@ -25,7 +25,6 @@ swiftc \
   -target arm64-apple-macos13.0 \
   -framework AppKit \
   -framework ServiceManagement \
-  -framework UserNotifications \
   "$ROOT_DIR/GoldMonitor.swift" \
   -o "$BUILD_DIR/BankGold-arm64"
 
@@ -35,7 +34,6 @@ swiftc \
   -target x86_64-apple-macos13.0 \
   -framework AppKit \
   -framework ServiceManagement \
-  -framework UserNotifications \
   "$ROOT_DIR/GoldMonitor.swift" \
   -o "$BUILD_DIR/BankGold-x86_64"
 
